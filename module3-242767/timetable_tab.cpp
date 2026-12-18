@@ -151,7 +151,7 @@ TimetableTab::TimetableTab(TimetableEngine *eng, QWidget *parent)
 void TimetableTab::onIntervalSliderChanged(int tenthSeconds) {
     double secs = tenthSeconds / 10.0;
     intervalValueLabel->setText(QString("%1 sec").arg(secs, 0, 'f', 1));
-    engine->setTrainIntervalMs(tenthSeconds * 100);
+    engine->setTrainIntervalMs(tenthSeconds * 100); //s
 }
 
 void TimetableTab::filterRows(const QString &query) {
