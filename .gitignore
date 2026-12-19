@@ -12,7 +12,7 @@ ui_*
 CMakeFiles/
 CMakeCache.txt
 cmake_install.cmake
-Makefile
+/Makefile
 railguard
 signal_switch
 train_worker
