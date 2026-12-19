@@ -1,0 +1,675 @@
+diff --git a/xv6/Makefile b/xv6/Makefile
+new file mode 100644
+index 0000000..32f9013
+--- /dev/null
++++ b/xv6/Makefile
+@@ -0,0 +1,208 @@
++K=kernel
++U=user
++
++OBJS = \
++  $K/entry.o \
++  $K/start.o \
++  $K/console.o \
++  $K/printk.o \
++  $K/uart.o \
++  $K/kalloc.o \
++  $K/spinlock.o \
++  $K/string.o \
++  $K/main.o \
++  $K/vm.o \
++  $K/proc.o \
++  $K/swtch.o \
++  $K/trampoline.o \
++  $K/trap.o \
++  $K/syscall.o \
++  $K/sysproc.o \
++  $K/bio.o \
++  $K/fs.o \
++  $K/log.o \
++  $K/sleeplock.o \
++  $K/file.o \
++  $K/pipe.o \
++  $K/exec.o \
++  $K/sysfile.o \
++  $K/kernelvec.o \
++  $K/plic.o \
++  $K/virtio_disk.o
++
++# riscv64-unknown-elf- or riscv64-linux-gnu-
++# perhaps in /opt/riscv/bin
++#TOOLPREFIX = 
++
++# Try to infer the correct TOOLPREFIX if not set
++ifndef TOOLPREFIX
++TOOLPREFIX := $(shell if riscv64-unknown-elf-objdump -i 2>&1 | grep 'elf64-big' >/dev/null 2>&1; \
++	then echo 'riscv64-unknown-elf-'; \
++	elif riscv64-elf-objdump -i 2>&1 | grep 'elf64-big' >/dev/null 2>&1; \
++	then echo 'riscv64-elf-'; \
++	elif riscv64-none-elf-objdump -i 2>&1 | grep 'elf64-big' >/dev/null 2>&1; \
++	then echo 'riscv64-none-elf-'; \
++	elif riscv64-linux-gnu-objdump -i 2>&1 | grep 'elf64-big' >/dev/null 2>&1; \
++	then echo 'riscv64-linux-gnu-'; \
++	elif riscv64-unknown-linux-gnu-objdump -i 2>&1 | grep 'elf64-big' >/dev/null 2>&1; \
++	then echo 'riscv64-unknown-linux-gnu-'; \
++	else echo "***" 1>&2; \
++	echo "*** Error: Couldn't find a riscv64 version of GCC/binutils." 1>&2; \
++	echo "*** To turn off this error, run 'gmake TOOLPREFIX= ...'." 1>&2; \
++	echo "***" 1>&2; exit 1; fi)
++endif
++
++QEMU = qemu-system-riscv64
++MIN_QEMU_VERSION = 7.2
++
++CC = $(TOOLPREFIX)gcc
++LD = $(TOOLPREFIX)ld
++OBJCOPY = $(TOOLPREFIX)objcopy
++OBJDUMP = $(TOOLPREFIX)objdump
++
++# Deterministic builds.
++DETFLAGS = -ffile-prefix-map=$(CURDIR)=.
++
++CFLAGS = -Wall -Werror -Wno-unknown-attributes -O -fno-omit-frame-pointer -ggdb -gdwarf-2
++CFLAGS += $(DETFLAGS)
++CFLAGS += -march=rv64gc
++CFLAGS += -std=gnu99
++CFLAGS += -MD
++CFLAGS += -mcmodel=medany
++CFLAGS += -ffreestanding
++CFLAGS += -fno-common -nostdlib
++CFLAGS += -fno-delete-null-pointer-checks
++CFLAGS += -fno-builtin-strncpy -fno-builtin-strncmp -fno-builtin-strlen -fno-builtin-memset
++CFLAGS += -fno-builtin-memmove -fno-builtin-memcmp -fno-builtin-log -fno-builtin-bzero
++CFLAGS += -fno-builtin-strchr -fno-builtin-exit -fno-builtin-malloc -fno-builtin-putc
++CFLAGS += -fno-builtin-free
++CFLAGS += -fno-builtin-memcpy -Wno-main
++CFLAGS += -fno-builtin-printf -fno-builtin-fprintf -fno-builtin-vprintf
++CFLAGS += -I.
++CFLAGS += $(shell $(CC) -fno-stack-protector -E -x c /dev/null >/dev/null 2>&1 && echo -fno-stack-protector)
++
++# Disable PIE when possible (for Ubuntu 16.10 toolchain)
++ifneq ($(shell $(CC) -dumpspecs 2>/dev/null | grep -e '[^f]no-pie'),)
++CFLAGS += -fno-pie -no-pie
++endif
++ifneq ($(shell $(CC) -dumpspecs 2>/dev/null | grep -e '[^f]nopie'),)
++CFLAGS += -fno-pie -nopie
++endif
++
++LDFLAGS = -z max-page-size=4096
++
++$K/kernel: $(OBJS) $K/kernel.ld
++	$(LD) $(LDFLAGS) -T $K/kernel.ld -o $K/kernel $(OBJS) 
++	$(OBJDUMP) -S $K/kernel > $K/kernel.asm
++	$(OBJDUMP) -t $K/kernel | sed '1,/SYMBOL TABLE/d; s/ .* / /; /^$$/d' > $K/kernel.sym
++
++$K/%.o: $K/%.S
++	$(CC) -march=rv64gc -g $(DETFLAGS) -c -o $@ $<
++
++tags: $(OBJS)
++	etags kernel/*.S kernel/*.c
++
++ULIB = $U/ulib.o $U/usys.o $U/printf.o $U/umalloc.o
++
++_%: %.o $(ULIB) $U/user.ld
++	$(LD) $(LDFLAGS) -T $U/user.ld -o $@ $< $(ULIB)
++	$(OBJDUMP) -S $@ > $*.asm
++	$(OBJDUMP) -t $@ | sed '1,/SYMBOL TABLE/d; s/ .* / /; /^$$/d' > $*.sym
++
++$U/usys.S : $U/usys.pl
++	perl $U/usys.pl > $U/usys.S
++
++$U/usys.o : $U/usys.S
++	$(CC) $(CFLAGS) -c -o $U/usys.o $U/usys.S
++
++$U/_forktest: $U/forktest.o $(ULIB)
++	# forktest has less library code linked in - needs to be small
++	# in order to be able to max out the proc table.
++	$(LD) $(LDFLAGS) -N -e main -Ttext 0 -o $U/_forktest $U/forktest.o $U/ulib.o $U/usys.o
++	$(OBJDUMP) -S $U/_forktest > $U/forktest.asm
++
++mkfs/mkfs: mkfs/mkfs.c $K/fs.h $K/param.h
++	gcc -Wno-unknown-attributes -I. -o mkfs/mkfs mkfs/mkfs.c
++
++# Prevent deletion of intermediate files, e.g. cat.o, after first build, so
++# that disk image changes after first build are persistent until clean.  More
++# details:
++# http://www.gnu.org/software/make/manual/html_node/Chained-Rules.html
++.PRECIOUS: %.o
++
++UPROGS=\
++	$U/_cat\
++	$U/_echo\
++	$U/_forktest\
++	$U/_grep\
++	$U/_init\
++	$U/_kill\
++	$U/_ln\
++	$U/_ls\
++	$U/_mkdir\
++	$U/_rm\
++	$U/_sh\
++	$U/_stressfs\
++	$U/_usertests\
++	$U/_grind\
++	$U/_wc\
++	$U/_zombie\
++	$U/_logstress\
++	$U/_forphan\
++	$U/_dorphan\
++	$U/_sync\
++	$U/_test_prio\
++	$U/_test_trackcap\
++	$U/_test_railstats\
++
++fs.img: mkfs/mkfs README $(UPROGS)
++	mkfs/mkfs fs.img README $(UPROGS)
++
++-include kernel/*.d user/*.d
++
++clean: 
++	rm -f *.tex *.dvi *.idx *.aux *.log *.ind *.ilg \
++	*/*.o */*.d */*.asm */*.sym \
++	$K/kernel fs.img \
++	mkfs/mkfs .gdbinit \
++        $U/usys.S \
++	$(UPROGS)
++
++# try to generate a unique GDB port
++GDBPORT = $(shell expr `id -u` % 5000 + 25000)
++# QEMU's gdb stub command line changed in 0.11
++QEMUGDB = $(shell if $(QEMU) -help | grep -q '^-gdb'; \
++	then echo "-gdb tcp::$(GDBPORT)"; \
++	else echo "-s -p $(GDBPORT)"; fi)
++ifndef CPUS
++CPUS := 3
++endif
++
++QEMUOPTS = -machine virt -bios none -kernel $K/kernel -m 128M -smp $(CPUS) -nographic
++QEMUOPTS += -global virtio-mmio.force-legacy=false
++QEMUOPTS += -drive file=fs.img,if=none,format=raw,id=x0
++QEMUOPTS += -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
++
++qemu: check-qemu-version $K/kernel fs.img
++	$(QEMU) $(QEMUOPTS)
++
++.gdbinit: .gdbinit.tmpl-riscv
++	sed "s/:1234/:$(GDBPORT)/" < $^ > $@
++
++qemu-gdb: $K/kernel .gdbinit fs.img
++	@echo "*** Now run 'gdb' in another window." 1>&2
++	$(QEMU) $(QEMUOPTS) -S $(QEMUGDB)
++
++print-gdbport:
++	@echo $(GDBPORT)
++
++QEMU_VERSION := $(shell $(QEMU) --version | head -n 1 | sed -E 's/^QEMU emulator version ([0-9]+\.[0-9]+)\..*/\1/')
++check-qemu-version:
++	@if [ "$(shell echo "$(QEMU_VERSION) >= $(MIN_QEMU_VERSION)" | bc)" -eq 0 ]; then \
++		echo "ERROR: Need qemu version >= $(MIN_QEMU_VERSION)"; \
++		exit 1; \
++	fi
++
++.PHONY: fmt
++fmt:
++	clang-format -i $(wildcard kernel/*.[ch] user/*.[ch] mkfs/*.c)
+diff --git a/xv6/kernel/defs.h b/xv6/kernel/defs.h
+index 0ae6896..f0f27e0 100644
+--- a/xv6/kernel/defs.h
++++ b/xv6/kernel/defs.h
+@@ -103,7 +103,9 @@ void            yield(void);
+ int             either_copyout(int user_dst, uint64 dst, void *src, uint64 len);
+ int             either_copyin(void *dst, int user_src, uint64 src, uint64 len);
+ void            procdump(void);
+-
++int do_trackcap(int, int);
++struct railstats;
++int collect_railstats(struct railstats*);
+ // swtch.S
+ void            swtch(struct context*, struct context*);
+ 
+diff --git a/xv6/kernel/proc.c b/xv6/kernel/proc.c
+index 31f23a3..d8c242d 100644
+--- a/xv6/kernel/proc.c
++++ b/xv6/kernel/proc.c
+@@ -5,6 +5,7 @@
+ #include "spinlock.h"
+ #include "proc.h"
+ #include "defs.h"
++#include "railstats.h"
+ 
+ struct cpu cpus[NCPU];
+ 
+@@ -26,6 +27,13 @@ extern char trampoline[]; // trampoline.S
+ // must be acquired before any p->lock.
+ struct spinlock wait_lock;
+ 
++struct spinlock track_lock;
++int track_healthy = 4;
++int track_used = 0;
++
++struct spinlock stats_lock;
++int total_dispatches = 0;
++
+ // Allocate a page for each process's kernel stack.
+ // Map it high in memory, followed by an invalid
+ // guard page.
+@@ -51,6 +59,8 @@ procinit(void)
+ 
+   initlock(&pid_lock, "nextpid");
+   initlock(&wait_lock, "wait_lock");
++  initlock(&track_lock, "track");
++  initlock(&stats_lock, "railstats");
+   for (p = proc; p < &proc[NPROC]; p++) {
+     initlock(&p->lock, "proc");
+     p->state = UNUSED;
+@@ -124,6 +134,7 @@ allocproc(void)
+ found:
+   p->pid = allocpid();
+   p->state = USED;
++  p->prio = 5;
+ 
+   // Allocate a trapframe page.
+   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
+@@ -441,28 +452,36 @@ scheduler(void)
+     intr_on();
+     intr_off();
+ 
+-    int found = 0;
++    struct proc *best = 0;
++    int best_prio = -1;
+     for (p = proc; p < &proc[NPROC]; p++) {
+       acquire(&p->lock);
+-      if (p->state == RUNNABLE) {
+-        // Switch to chosen process.  It is the process's job
+-        // to release its lock and then reacquire it
+-        // before jumping back to us.
+-        p->state = RUNNING;
+-        c->proc = p;
+-        swtch(&c->context, &p->context);
+-
+-        // Don't re-enable interrupts on release.
+-        mycpu()->intena = 0;
+-
+-        // Process is done running for now.
+-        // It should have changed its p->state before coming back.
++      if (p->state == RUNNABLE && p->prio > best_prio) {
++        best_prio = p->prio;
++        best = p;
++      }
++      release(&p->lock);
++    }
++
++    int found = 0;
++    if (best != 0) {
++      acquire(&best->lock);
++      if (best->state == RUNNABLE) {
++        best->state = RUNNING;
++        c->proc = best;
++        swtch(&c->context, &best->context);
+         c->proc = 0;
+         found = 1;
+       }
+-      release(&p->lock);
++      release(&best->lock);
++    }
++
++    if (found) {
++      acquire(&stats_lock);
++      total_dispatches++;
++      release(&stats_lock);
+     }
+-    if (found == 0) {
++    if (best == 0) {
+       // nothing to run; stop running on this core until an interrupt.
+       asm volatile("wfi");
+     }
+@@ -701,3 +720,59 @@ procdump(void)
+     printk("\n");
+   }
+ }
++
++int
++do_trackcap(int cmd, int val)
++{
++  int res = -1;
++  acquire(&track_lock);
++  if (cmd == 0) {
++    res = track_healthy - track_used;
++  } else if (cmd == 1) {
++    if (val >= 1 && val <= 4 && val >= track_used) {
++      track_healthy = val;
++      res = track_healthy;
++    }
++  } else if (cmd == 2) {
++    if (val > 0 && (track_healthy - track_used - val) >= 1) {
++      track_used += val;
++      res = track_healthy - track_used;
++    }
++  } else if (cmd == 3) {
++    if (val > 0 && val <= track_used) {
++      track_used -= val;
++      res = track_healthy - track_used;
++    }
++  } else if (cmd == 4) {
++    res = track_healthy;
++  }
++  release(&track_lock);
++  return res;
++}
++
++int
++collect_railstats(struct railstats *st)
++{
++  struct proc *p;
++  st->total_procs = 0;
++  st->runnable = 0;
++  st->running = 0;
++  st->sleeping = 0;
++  st->zombie = 0;
++  st->ticks_now = 0;
++  for (p = proc; p < &proc[NPROC]; p++) {
++    acquire(&p->lock);
++    if (p->state != UNUSED) {
++      st->total_procs++;
++      if (p->state == RUNNABLE) st->runnable++;
++      else if (p->state == RUNNING) st->running++;
++      else if (p->state == SLEEPING) st->sleeping++;
++      else if (p->state == ZOMBIE) st->zombie++;
++    }
++    release(&p->lock);
++  }
++  acquire(&stats_lock);
++  st->dispatches = total_dispatches;
++  release(&stats_lock);
++  return 0;
++}
+\ No newline at end of file
+diff --git a/xv6/kernel/proc.h b/xv6/kernel/proc.h
+index 5603697..7412f72 100644
+--- a/xv6/kernel/proc.h
++++ b/xv6/kernel/proc.h
+@@ -88,7 +88,7 @@ struct proc {
+   int killed;           // If non-zero, have been killed
+   int xstate;           // Exit status to be returned to parent's wait
+   int pid;              // Process ID
+-
++  int prio;
+   // wait_lock must be held when using this:
+   struct proc *parent; // Parent process
+ 
+diff --git a/xv6/kernel/railstats.h b/xv6/kernel/railstats.h
+new file mode 100644
+index 0000000..7c4358a
+--- /dev/null
++++ b/xv6/kernel/railstats.h
+@@ -0,0 +1,14 @@
++#ifndef RAILSTATS_H
++#define RAILSTATS_H
++
++struct railstats {
++  int total_procs;
++  int runnable;
++  int running;
++  int sleeping;
++  int zombie;
++  int dispatches;
++  unsigned int ticks_now;
++};
++
++#endif
+\ No newline at end of file
+diff --git a/xv6/kernel/syscall.c b/xv6/kernel/syscall.c
+index 1800f20..0500478 100644
+--- a/xv6/kernel/syscall.c
++++ b/xv6/kernel/syscall.c
+@@ -103,6 +103,10 @@ extern uint64 sys_link(void);
+ extern uint64 sys_mkdir(void);
+ extern uint64 sys_close(void);
+ extern uint64 sys_sync(void);
++extern uint64 sys_setprio(void);
++extern uint64 sys_getprio(void);
++extern uint64 sys_trackcap(void);
++extern uint64 sys_getrailstats(void);
+ 
+ // An array mapping syscall numbers from syscall.h
+ // to the function that handles the system call.
+@@ -130,6 +134,10 @@ static uint64 (*syscalls[])(void) = {
+   [SYS_mkdir]   = sys_mkdir,
+   [SYS_close]   = sys_close,
+   [SYS_sync]    = sys_sync,
++  [SYS_setprio] sys_setprio,
++[SYS_getprio] sys_getprio,
++[SYS_trackcap] sys_trackcap,
++[SYS_getrailstats] sys_getrailstats,
+   // clang-format on
+ };
+ 
+diff --git a/xv6/kernel/syscall.h b/xv6/kernel/syscall.h
+index 5a4a39f..0d4964e 100644
+--- a/xv6/kernel/syscall.h
++++ b/xv6/kernel/syscall.h
+@@ -21,3 +21,7 @@
+ #define SYS_mkdir  20
+ #define SYS_close  21
+ #define SYS_sync   22
++#define SYS_setprio 22
++#define SYS_getprio 23
++#define SYS_trackcap 24
++#define SYS_getrailstats 25
+diff --git a/xv6/kernel/sysproc.c b/xv6/kernel/sysproc.c
+index cd25557..db495d0 100644
+--- a/xv6/kernel/sysproc.c
++++ b/xv6/kernel/sysproc.c
+@@ -110,3 +110,53 @@ sys_uptime(void)
+   release(&tickslock);
+   return xticks;
+ }
++
++uint64
++sys_setprio(void)
++{
++  int prio;
++  struct proc *p = myproc();
++  argint(0, &prio);
++  if(prio < 1 || prio > 10)
++    return -1;
++  acquire(&p->lock);
++  p->prio = prio;
++  release(&p->lock);
++  return prio;
++}
++
++uint64
++sys_getprio(void)
++{
++  int prio;
++  struct proc *p = myproc();
++  acquire(&p->lock);
++  prio = p->prio;
++  release(&p->lock);
++  return prio;
++}
++
++uint64
++sys_trackcap(void)
++{
++  int cmd, val;
++  argint(0, &cmd);
++  argint(1, &val);
++  return do_trackcap(cmd, val);
++}
++
++uint64
++sys_getrailstats(void)
++{
++  uint64 addr;
++  struct railstats st;
++  struct proc *p = myproc();
++  argaddr(0, &addr);
++  collect_railstats(&st);
++  acquire(&tickslock);
++  st.ticks_now = ticks;
++  release(&tickslock);
++  if(copyout(p->pagetable, addr, (char *)&st, sizeof(st)) < 0)
++    return -1;
++  return 0;
++}
+\ No newline at end of file
+diff --git a/xv6/test-xv6.py b/xv6/test-xv6.py
+old mode 100755
+new mode 100644
+diff --git a/xv6/user/test_prio.c b/xv6/user/test_prio.c
+new file mode 100644
+index 0000000..7958157
+--- /dev/null
++++ b/xv6/user/test_prio.c
+@@ -0,0 +1,39 @@
++#include "kernel/types.h"
++#include "user/user.h"
++
++void
++spin(void)
++{
++  volatile int k = 0;
++  for(int j = 0; j < 40000000; j++)
++    k++;
++}
++
++int
++main(void)
++{
++  int prios[6] = {2, 2, 2, 10, 10, 10};
++
++  printf("Default priority: %d\n", getprio());
++  printf("Set invalid priority (99): %d\n", setprio(99));
++  printf("Set valid priority (10): %d\n", setprio(10));
++
++  int start = uptime();
++  for(int i = 0; i < 6; i++) {
++    int pid = fork();
++    if(pid == 0) {
++      setprio(prios[i]);
++      spin();
++      printf("Train PID %d | prio %d | done tick %d\n",
++             getpid(), getprio(), uptime() - start);
++      exit(0);
++    }
++  }
++
++  setprio(5);
++  for(int i = 0; i < 6; i++)
++    wait(0);
++
++  printf("test_prio complete\n");
++  exit(0);
++}
+\ No newline at end of file
+diff --git a/xv6/user/test_railstats.c b/xv6/user/test_railstats.c
+new file mode 100644
+index 0000000..63d5190
+--- /dev/null
++++ b/xv6/user/test_railstats.c
+@@ -0,0 +1,38 @@
++#include "kernel/types.h"
++#include "kernel/railstats.h"
++#include "user/user.h"
++
++void
++show(char *tag, struct railstats *s)
++{
++  printf("%s | total=%d run=%d running=%d sleep=%d zomb=%d disp=%d ticks=%u\n",
++         tag, s->total_procs, s->runnable, s->running,
++         s->sleeping, s->zombie, s->dispatches, s->ticks_now);
++}
++
++int
++main(void)
++{
++  struct railstats s;
++  getrailstats(&s);
++  show("Before", &s);
++
++  for(int i = 0; i < 3; i++) {
++    if(fork() == 0) {
++      volatile int x = 0;
++      for(int j = 0; j < 20000000; j++)
++        x++;
++      exit(0);
++    }
++  }
++
++  getrailstats(&s);
++  show("During", &s);
++
++  for(int i = 0; i < 3; i++)
++    wait(0);
++
++  getrailstats(&s);
++  show("After ", &s);
++  exit(0);
++}
+\ No newline at end of file
+diff --git a/xv6/user/test_trackcap.c b/xv6/user/test_trackcap.c
+new file mode 100644
+index 0000000..c552821
+--- /dev/null
++++ b/xv6/user/test_trackcap.c
+@@ -0,0 +1,20 @@
++#include "kernel/types.h"
++#include "user/user.h"
++
++int
++main(void)
++{
++  printf("Initial online: %d | free: %d\n", trackcap(4, 0), trackcap(0, 0));
++  printf("Banker request 2 (safe): free=%d\n", trackcap(2, 2));
++  printf("Banker request 2 (0 reserve): res=%d\n", trackcap(2, 2));
++  printf("Simulate fault (cap=3): online=%d | free=%d\n",
++         trackcap(1, 3), trackcap(0, 0));
++  printf("Banker request 1 during fault: res=%d\n", trackcap(2, 1));
++  printf("Release 1: free=%d\n", trackcap(3, 1));
++  printf("Banker request 1 (safe): free=%d\n", trackcap(2, 1));
++  printf("Invalid fault below active (cap=1): res=%d\n", trackcap(1, 1));
++  printf("Release 2: free=%d\n", trackcap(3, 2));
++  printf("Restore online (cap=4): online=%d | free=%d\n",
++         trackcap(1, 4), trackcap(0, 0));
++  exit(0);
++}
+\ No newline at end of file
+diff --git a/xv6/user/user.h b/xv6/user/user.h
+index 29aad59..9ae5818 100644
+--- a/xv6/user/user.h
++++ b/xv6/user/user.h
+@@ -3,6 +3,8 @@
+ struct stat;
+ 
+ // system calls
++int setprio(int);
++int getprio(void);
+ int fork(void);
+ int exit(int) __attribute__((noreturn));
+ int wait(int *);
+@@ -25,6 +27,8 @@ char *sys_sbrk(int, int);
+ int pause(int);
+ int uptime(void);
+ int sync(void);
++int trackcap(int, int);
++int getrailstats(struct railstats*);
+ 
+ // ulib.c
+ int stat(const char *, struct stat *);
+diff --git a/xv6/user/usys.pl b/xv6/user/usys.pl
+old mode 100755
+new mode 100644
+index 4d054e8..222a8d2
+--- a/xv6/user/usys.pl
++++ b/xv6/user/usys.pl
+@@ -43,3 +43,7 @@ entry("sbrk");
+ entry("pause");
+ entry("uptime");
+ entry("sync");
++entry("setprio");
++entry("getprio");
++entry("trackcap");
++entry("getrailstats");
+\ No newline at end of file

@@ -1,0 +1,312 @@
+From dea1e83fb3ae363647018c862e73e021090b4fa7 Mon Sep 17 00:00:00 2001
+From: Abdul Rehman <242767@students.au.edu.pk>
+Date: Sun, 20 Dec 2026 01:59:05 +0500
+Subject: [PATCH] xv6(member3-242767):
+
+---
+ xv6/Makefile             |   1 +
+ xv6/kernel/defs.h        |   1 +
+ xv6/kernel/proc.c        | 124 ++++++++++++++++++++++++++++++---------
+ xv6/kernel/syscall.c     |   2 +
+ xv6/kernel/syscall.h     |   1 +
+ xv6/kernel/sysproc.c     |   9 +++
+ xv6/user/test_trackcap.c |  20 +++++++
+ xv6/user/user.h          |   1 +
+ xv6/user/usys.pl         |   1 +
+ 9 files changed, 132 insertions(+), 28 deletions(-)
+ create mode 100644 xv6/user/test_trackcap.c
+
+diff --git a/xv6/Makefile b/xv6/Makefile
+index 8e0a626..59bd19a 100644
+--- a/xv6/Makefile
++++ b/xv6/Makefile
+@@ -152,6 +152,7 @@ UPROGS=\
+ 	$U/_dorphan\
+ 	$U/_sync\
+ 	$U/_test_prio\
++	$U/_test_trackcap\
+ 
+ fs.img: mkfs/mkfs README $(UPROGS)
+ 	mkfs/mkfs fs.img README $(UPROGS)
+diff --git a/xv6/kernel/defs.h b/xv6/kernel/defs.h
+index 0ae6896..8371281 100644
+--- a/xv6/kernel/defs.h
++++ b/xv6/kernel/defs.h
+@@ -103,6 +103,7 @@ void            yield(void);
+ int             either_copyout(int user_dst, uint64 dst, void *src, uint64 len);
+ int             either_copyin(void *dst, int user_src, uint64 src, uint64 len);
+ void            procdump(void);
++int do_trackcap(int, int);
+ 
+ // swtch.S
+ void            swtch(struct context*, struct context*);
+diff --git a/xv6/kernel/proc.c b/xv6/kernel/proc.c
+index 58bb64d..d8c242d 100644
+--- a/xv6/kernel/proc.c
++++ b/xv6/kernel/proc.c
+@@ -5,6 +5,7 @@
+ #include "spinlock.h"
+ #include "proc.h"
+ #include "defs.h"
++#include "railstats.h"
+ 
+ struct cpu cpus[NCPU];
+ 
+@@ -26,6 +27,13 @@ extern char trampoline[]; // trampoline.S
+ // must be acquired before any p->lock.
+ struct spinlock wait_lock;
+ 
++struct spinlock track_lock;
++int track_healthy = 4;
++int track_used = 0;
++
++struct spinlock stats_lock;
++int total_dispatches = 0;
++
+ // Allocate a page for each process's kernel stack.
+ // Map it high in memory, followed by an invalid
+ // guard page.
+@@ -51,6 +59,8 @@ procinit(void)
+ 
+   initlock(&pid_lock, "nextpid");
+   initlock(&wait_lock, "wait_lock");
++  initlock(&track_lock, "track");
++  initlock(&stats_lock, "railstats");
+   for (p = proc; p < &proc[NPROC]; p++) {
+     initlock(&p->lock, "proc");
+     p->state = UNUSED;
+@@ -426,7 +436,8 @@ kwait(uint64 addr)
+ //  - swtch to start running that process.
+ //  - eventually that process transfers control
+ //    via swtch back to the scheduler.
+-void scheduler(void)
++void
++scheduler(void)
+ {
+   struct proc *p;
+   struct cpu *c = mycpu();
+@@ -441,35 +452,36 @@ void scheduler(void)
+     intr_on();
+     intr_off();
+ 
+-    int found = 0;
++    struct proc *best = 0;
++    int best_prio = -1;
+     for (p = proc; p < &proc[NPROC]; p++) {
+-      struct proc *best = 0;
+-int best_prio = -1;
+-for(p = proc; p < &proc[NPROC]; p++) {
+-  acquire(&p->lock);
+-  if(p->state == RUNNABLE && p->prio > best_prio) {
+-    best_prio = p->prio;
+-    best = p;
+-  }
+-  release(&p->lock);
+-}
+-int found = 0;
+-if(best != 0) {
+-  acquire(&best->lock);
+-  if(best->state == RUNNABLE) {
+-    best->state = RUNNING;
+-    c->proc = best;
+-    swtch(&c->context, &best->context);
+-    c->proc = 0;
+-    found = 1;
+-  }
+-  release(&best->lock);
+-}
+-if(found == 0) {
+-  asm volatile("wfi");
+-}
++      acquire(&p->lock);
++      if (p->state == RUNNABLE && p->prio > best_prio) {
++        best_prio = p->prio;
++        best = p;
++      }
++      release(&p->lock);
++    }
++
++    int found = 0;
++    if (best != 0) {
++      acquire(&best->lock);
++      if (best->state == RUNNABLE) {
++        best->state = RUNNING;
++        c->proc = best;
++        swtch(&c->context, &best->context);
++        c->proc = 0;
++        found = 1;
++      }
++      release(&best->lock);
++    }
++
++    if (found) {
++      acquire(&stats_lock);
++      total_dispatches++;
++      release(&stats_lock);
+     }
+-    if (found == 0) {
++    if (best == 0) {
+       // nothing to run; stop running on this core until an interrupt.
+       asm volatile("wfi");
+     }
+@@ -708,3 +720,59 @@ procdump(void)
+     printk("\n");
+   }
+ }
++
++int
++do_trackcap(int cmd, int val)
++{
++  int res = -1;
++  acquire(&track_lock);
++  if (cmd == 0) {
++    res = track_healthy - track_used;
++  } else if (cmd == 1) {
++    if (val >= 1 && val <= 4 && val >= track_used) {
++      track_healthy = val;
++      res = track_healthy;
++    }
++  } else if (cmd == 2) {
++    if (val > 0 && (track_healthy - track_used - val) >= 1) {
++      track_used += val;
++      res = track_healthy - track_used;
++    }
++  } else if (cmd == 3) {
++    if (val > 0 && val <= track_used) {
++      track_used -= val;
++      res = track_healthy - track_used;
++    }
++  } else if (cmd == 4) {
++    res = track_healthy;
++  }
++  release(&track_lock);
++  return res;
++}
++
++int
++collect_railstats(struct railstats *st)
++{
++  struct proc *p;
++  st->total_procs = 0;
++  st->runnable = 0;
++  st->running = 0;
++  st->sleeping = 0;
++  st->zombie = 0;
++  st->ticks_now = 0;
++  for (p = proc; p < &proc[NPROC]; p++) {
++    acquire(&p->lock);
++    if (p->state != UNUSED) {
++      st->total_procs++;
++      if (p->state == RUNNABLE) st->runnable++;
++      else if (p->state == RUNNING) st->running++;
++      else if (p->state == SLEEPING) st->sleeping++;
++      else if (p->state == ZOMBIE) st->zombie++;
++    }
++    release(&p->lock);
++  }
++  acquire(&stats_lock);
++  st->dispatches = total_dispatches;
++  release(&stats_lock);
++  return 0;
++}
+\ No newline at end of file
+diff --git a/xv6/kernel/syscall.c b/xv6/kernel/syscall.c
+index ab4da3a..8da3374 100644
+--- a/xv6/kernel/syscall.c
++++ b/xv6/kernel/syscall.c
+@@ -105,6 +105,7 @@ extern uint64 sys_close(void);
+ extern uint64 sys_sync(void);
+ extern uint64 sys_setprio(void);
+ extern uint64 sys_getprio(void);
++extern uint64 sys_trackcap(void);
+ 
+ // An array mapping syscall numbers from syscall.h
+ // to the function that handles the system call.
+@@ -134,6 +135,7 @@ static uint64 (*syscalls[])(void) = {
+   [SYS_sync]    = sys_sync,
+   [SYS_setprio] sys_setprio,
+ [SYS_getprio] sys_getprio,
++[SYS_trackcap] sys_trackcap,
+   // clang-format on
+ };
+ 
+diff --git a/xv6/kernel/syscall.h b/xv6/kernel/syscall.h
+index ef2042f..cd6bd36 100644
+--- a/xv6/kernel/syscall.h
++++ b/xv6/kernel/syscall.h
+@@ -23,3 +23,4 @@
+ #define SYS_sync   22
+ #define SYS_setprio 22
+ #define SYS_getprio 23
++#define SYS_trackcap 24
+diff --git a/xv6/kernel/sysproc.c b/xv6/kernel/sysproc.c
+index ce9745a..9e5191c 100644
+--- a/xv6/kernel/sysproc.c
++++ b/xv6/kernel/sysproc.c
+@@ -134,4 +134,13 @@ sys_getprio(void)
+   prio = p->prio;
+   release(&p->lock);
+   return prio;
++}
++
++uint64
++sys_trackcap(void)
++{
++  int cmd, val;
++  argint(0, &cmd);
++  argint(1, &val);
++  return do_trackcap(cmd, val);
+ }
+\ No newline at end of file
+diff --git a/xv6/user/test_trackcap.c b/xv6/user/test_trackcap.c
+new file mode 100644
+index 0000000..c552821
+--- /dev/null
++++ b/xv6/user/test_trackcap.c
+@@ -0,0 +1,20 @@
++#include "kernel/types.h"
++#include "user/user.h"
++
++int
++main(void)
++{
++  printf("Initial online: %d | free: %d\n", trackcap(4, 0), trackcap(0, 0));
++  printf("Banker request 2 (safe): free=%d\n", trackcap(2, 2));
++  printf("Banker request 2 (0 reserve): res=%d\n", trackcap(2, 2));
++  printf("Simulate fault (cap=3): online=%d | free=%d\n",
++         trackcap(1, 3), trackcap(0, 0));
++  printf("Banker request 1 during fault: res=%d\n", trackcap(2, 1));
++  printf("Release 1: free=%d\n", trackcap(3, 1));
++  printf("Banker request 1 (safe): free=%d\n", trackcap(2, 1));
++  printf("Invalid fault below active (cap=1): res=%d\n", trackcap(1, 1));
++  printf("Release 2: free=%d\n", trackcap(3, 2));
++  printf("Restore online (cap=4): online=%d | free=%d\n",
++         trackcap(1, 4), trackcap(0, 0));
++  exit(0);
++}
+\ No newline at end of file
+diff --git a/xv6/user/user.h b/xv6/user/user.h
+index 6e40e5c..9a3f3b9 100644
+--- a/xv6/user/user.h
++++ b/xv6/user/user.h
+@@ -27,6 +27,7 @@ char *sys_sbrk(int, int);
+ int pause(int);
+ int uptime(void);
+ int sync(void);
++int trackcap(int, int);
+ 
+ // ulib.c
+ int stat(const char *, struct stat *);
+diff --git a/xv6/user/usys.pl b/xv6/user/usys.pl
+index 6ec3dc4..9bd6204 100644
+--- a/xv6/user/usys.pl
++++ b/xv6/user/usys.pl
+@@ -45,3 +45,4 @@ entry("uptime");
+ entry("sync");
+ entry("setprio");
+ entry("getprio");
++entry("trackcap");
+\ No newline at end of file
+-- 
+2.53.0
+

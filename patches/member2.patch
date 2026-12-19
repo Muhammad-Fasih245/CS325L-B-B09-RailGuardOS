@@ -1,0 +1,194 @@
+From 841f6651cdf6b47920c02b5a852f7f6c12ce61b6 Mon Sep 17 00:00:00 2001
+From: Shahreyar Ahmad <242713@students.au.edu.pk>
+Date: Sun, 20 Dec 2026 02:11:20 +0500
+Subject: [PATCH] xv6(member2-242713):
+
+---
+ xv6/Makefile              |  1 +
+ xv6/kernel/defs.h         |  3 ++-
+ xv6/kernel/railstats.h    | 14 ++++++++++++++
+ xv6/kernel/syscall.c      |  2 ++
+ xv6/kernel/syscall.h      |  1 +
+ xv6/kernel/sysproc.c      | 16 ++++++++++++++++
+ xv6/user/test_railstats.c | 38 ++++++++++++++++++++++++++++++++++++++
+ xv6/user/user.h           |  1 +
+ xv6/user/usys.pl          |  3 ++-
+ 9 files changed, 77 insertions(+), 2 deletions(-)
+ create mode 100644 xv6/kernel/railstats.h
+ create mode 100644 xv6/user/test_railstats.c
+
+diff --git a/xv6/Makefile b/xv6/Makefile
+index 59bd19a..32f9013 100644
+--- a/xv6/Makefile
++++ b/xv6/Makefile
+@@ -153,6 +153,7 @@ UPROGS=\
+ 	$U/_sync\
+ 	$U/_test_prio\
+ 	$U/_test_trackcap\
++	$U/_test_railstats\
+ 
+ fs.img: mkfs/mkfs README $(UPROGS)
+ 	mkfs/mkfs fs.img README $(UPROGS)
+diff --git a/xv6/kernel/defs.h b/xv6/kernel/defs.h
+index 8371281..f0f27e0 100644
+--- a/xv6/kernel/defs.h
++++ b/xv6/kernel/defs.h
+@@ -104,7 +104,8 @@ int             either_copyout(int user_dst, uint64 dst, void *src, uint64 len);
+ int             either_copyin(void *dst, int user_src, uint64 src, uint64 len);
+ void            procdump(void);
+ int do_trackcap(int, int);
+-
++struct railstats;
++int collect_railstats(struct railstats*);
+ // swtch.S
+ void            swtch(struct context*, struct context*);
+ 
+diff --git a/xv6/kernel/railstats.h b/xv6/kernel/railstats.h
+new file mode 100644
+index 0000000..7c4358a
+--- /dev/null
++++ b/xv6/kernel/railstats.h
+@@ -0,0 +1,14 @@
++#ifndef RAILSTATS_H
++#define RAILSTATS_H
++
++struct railstats {
++  int total_procs;
++  int runnable;
++  int running;
++  int sleeping;
++  int zombie;
++  int dispatches;
++  unsigned int ticks_now;
++};
++
++#endif
+\ No newline at end of file
+diff --git a/xv6/kernel/syscall.c b/xv6/kernel/syscall.c
+index 8da3374..0500478 100644
+--- a/xv6/kernel/syscall.c
++++ b/xv6/kernel/syscall.c
+@@ -106,6 +106,7 @@ extern uint64 sys_sync(void);
+ extern uint64 sys_setprio(void);
+ extern uint64 sys_getprio(void);
+ extern uint64 sys_trackcap(void);
++extern uint64 sys_getrailstats(void);
+ 
+ // An array mapping syscall numbers from syscall.h
+ // to the function that handles the system call.
+@@ -136,6 +137,7 @@ static uint64 (*syscalls[])(void) = {
+   [SYS_setprio] sys_setprio,
+ [SYS_getprio] sys_getprio,
+ [SYS_trackcap] sys_trackcap,
++[SYS_getrailstats] sys_getrailstats,
+   // clang-format on
+ };
+ 
+diff --git a/xv6/kernel/syscall.h b/xv6/kernel/syscall.h
+index cd6bd36..0d4964e 100644
+--- a/xv6/kernel/syscall.h
++++ b/xv6/kernel/syscall.h
+@@ -24,3 +24,4 @@
+ #define SYS_setprio 22
+ #define SYS_getprio 23
+ #define SYS_trackcap 24
++#define SYS_getrailstats 25
+diff --git a/xv6/kernel/sysproc.c b/xv6/kernel/sysproc.c
+index 9e5191c..db495d0 100644
+--- a/xv6/kernel/sysproc.c
++++ b/xv6/kernel/sysproc.c
+@@ -143,4 +143,20 @@ sys_trackcap(void)
+   argint(0, &cmd);
+   argint(1, &val);
+   return do_trackcap(cmd, val);
++}
++
++uint64
++sys_getrailstats(void)
++{
++  uint64 addr;
++  struct railstats st;
++  struct proc *p = myproc();
++  argaddr(0, &addr);
++  collect_railstats(&st);
++  acquire(&tickslock);
++  st.ticks_now = ticks;
++  release(&tickslock);
++  if(copyout(p->pagetable, addr, (char *)&st, sizeof(st)) < 0)
++    return -1;
++  return 0;
+ }
+\ No newline at end of file
+diff --git a/xv6/user/test_railstats.c b/xv6/user/test_railstats.c
+new file mode 100644
+index 0000000..63d5190
+--- /dev/null
++++ b/xv6/user/test_railstats.c
+@@ -0,0 +1,38 @@
++#include "kernel/types.h"
++#include "kernel/railstats.h"
++#include "user/user.h"
++
++void
++show(char *tag, struct railstats *s)
++{
++  printf("%s | total=%d run=%d running=%d sleep=%d zomb=%d disp=%d ticks=%u\n",
++         tag, s->total_procs, s->runnable, s->running,
++         s->sleeping, s->zombie, s->dispatches, s->ticks_now);
++}
++
++int
++main(void)
++{
++  struct railstats s;
++  getrailstats(&s);
++  show("Before", &s);
++
++  for(int i = 0; i < 3; i++) {
++    if(fork() == 0) {
++      volatile int x = 0;
++      for(int j = 0; j < 20000000; j++)
++        x++;
++      exit(0);
++    }
++  }
++
++  getrailstats(&s);
++  show("During", &s);
++
++  for(int i = 0; i < 3; i++)
++    wait(0);
++
++  getrailstats(&s);
++  show("After ", &s);
++  exit(0);
++}
+\ No newline at end of file
+diff --git a/xv6/user/user.h b/xv6/user/user.h
+index 9a3f3b9..9ae5818 100644
+--- a/xv6/user/user.h
++++ b/xv6/user/user.h
+@@ -28,6 +28,7 @@ int pause(int);
+ int uptime(void);
+ int sync(void);
+ int trackcap(int, int);
++int getrailstats(struct railstats*);
+ 
+ // ulib.c
+ int stat(const char *, struct stat *);
+diff --git a/xv6/user/usys.pl b/xv6/user/usys.pl
+index 9bd6204..222a8d2 100644
+--- a/xv6/user/usys.pl
++++ b/xv6/user/usys.pl
+@@ -45,4 +45,5 @@ entry("uptime");
+ entry("sync");
+ entry("setprio");
+ entry("getprio");
+-entry("trackcap");
+\ No newline at end of file
++entry("trackcap");
++entry("getrailstats");
+\ No newline at end of file
+-- 
+2.53.0
+

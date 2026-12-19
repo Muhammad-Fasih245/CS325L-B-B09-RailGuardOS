@@ -1,0 +1,466 @@
+From 01b37edf59f1154271c8a71b6540ffc7f325f88e Mon Sep 17 00:00:00 2001
+From: "M. Fasih (242782)" <muhammadfasih678@gmail.com>
+Date: Sat, 19 Dec 2026 21:20:53 +0500
+Subject: [PATCH 1/2] xv6(member1): add setprio/getprio syscalls
+
+---
+ xv6/kernel/proc.c    | 47 +++++++++++++++++++++++++-------------------
+ xv6/kernel/proc.h    |  2 +-
+ xv6/kernel/syscall.c |  4 ++++
+ xv6/kernel/syscall.h |  2 ++
+ xv6/kernel/sysproc.c | 25 +++++++++++++++++++++++
+ xv6/user/test_prio.c | 39 ++++++++++++++++++++++++++++++++++++
+ xv6/user/user.h      |  2 ++
+ xv6/user/usys.pl     |  2 ++
+ 8 files changed, 102 insertions(+), 21 deletions(-)
+ create mode 100644 xv6/user/test_prio.c
+
+diff --git a/xv6/kernel/proc.c b/xv6/kernel/proc.c
+index 31f23a3..58bb64d 100644
+--- a/xv6/kernel/proc.c
++++ b/xv6/kernel/proc.c
+@@ -124,6 +124,7 @@ allocproc(void)
+ found:
+   p->pid = allocpid();
+   p->state = USED;
++  p->prio = 5;
+ 
+   // Allocate a trapframe page.
+   if ((p->trapframe = (struct trapframe *)kalloc()) == 0) {
+@@ -425,8 +426,7 @@ kwait(uint64 addr)
+ //  - swtch to start running that process.
+ //  - eventually that process transfers control
+ //    via swtch back to the scheduler.
+-void
+-scheduler(void)
++void scheduler(void)
+ {
+   struct proc *p;
+   struct cpu *c = mycpu();
+@@ -443,24 +443,31 @@ scheduler(void)
+ 
+     int found = 0;
+     for (p = proc; p < &proc[NPROC]; p++) {
+-      acquire(&p->lock);
+-      if (p->state == RUNNABLE) {
+-        // Switch to chosen process.  It is the process's job
+-        // to release its lock and then reacquire it
+-        // before jumping back to us.
+-        p->state = RUNNING;
+-        c->proc = p;
+-        swtch(&c->context, &p->context);
+-
+-        // Don't re-enable interrupts on release.
+-        mycpu()->intena = 0;
+-
+-        // Process is done running for now.
+-        // It should have changed its p->state before coming back.
+-        c->proc = 0;
+-        found = 1;
+-      }
+-      release(&p->lock);
++      struct proc *best = 0;
++int best_prio = -1;
++for(p = proc; p < &proc[NPROC]; p++) {
++  acquire(&p->lock);
++  if(p->state == RUNNABLE && p->prio > best_prio) {
++    best_prio = p->prio;
++    best = p;
++  }
++  release(&p->lock);
++}
++int found = 0;
++if(best != 0) {
++  acquire(&best->lock);
++  if(best->state == RUNNABLE) {
++    best->state = RUNNING;
++    c->proc = best;
++    swtch(&c->context, &best->context);
++    c->proc = 0;
++    found = 1;
++  }
++  release(&best->lock);
++}
++if(found == 0) {
++  asm volatile("wfi");
++}
+     }
+     if (found == 0) {
+       // nothing to run; stop running on this core until an interrupt.
+diff --git a/xv6/kernel/proc.h b/xv6/kernel/proc.h
+index 5603697..7412f72 100644
+--- a/xv6/kernel/proc.h
++++ b/xv6/kernel/proc.h
+@@ -88,7 +88,7 @@ struct proc {
+   int killed;           // If non-zero, have been killed
+   int xstate;           // Exit status to be returned to parent's wait
+   int pid;              // Process ID
+-
++  int prio;
+   // wait_lock must be held when using this:
+   struct proc *parent; // Parent process
+ 
+diff --git a/xv6/kernel/syscall.c b/xv6/kernel/syscall.c
+index 1800f20..ab4da3a 100644
+--- a/xv6/kernel/syscall.c
++++ b/xv6/kernel/syscall.c
+@@ -103,6 +103,8 @@ extern uint64 sys_link(void);
+ extern uint64 sys_mkdir(void);
+ extern uint64 sys_close(void);
+ extern uint64 sys_sync(void);
++extern uint64 sys_setprio(void);
++extern uint64 sys_getprio(void);
+ 
+ // An array mapping syscall numbers from syscall.h
+ // to the function that handles the system call.
+@@ -130,6 +132,8 @@ static uint64 (*syscalls[])(void) = {
+   [SYS_mkdir]   = sys_mkdir,
+   [SYS_close]   = sys_close,
+   [SYS_sync]    = sys_sync,
++  [SYS_setprio] sys_setprio,
++[SYS_getprio] sys_getprio,
+   // clang-format on
+ };
+ 
+diff --git a/xv6/kernel/syscall.h b/xv6/kernel/syscall.h
+index 5a4a39f..ef2042f 100644
+--- a/xv6/kernel/syscall.h
++++ b/xv6/kernel/syscall.h
+@@ -21,3 +21,5 @@
+ #define SYS_mkdir  20
+ #define SYS_close  21
+ #define SYS_sync   22
++#define SYS_setprio 22
++#define SYS_getprio 23
+diff --git a/xv6/kernel/sysproc.c b/xv6/kernel/sysproc.c
+index cd25557..ce9745a 100644
+--- a/xv6/kernel/sysproc.c
++++ b/xv6/kernel/sysproc.c
+@@ -110,3 +110,28 @@ sys_uptime(void)
+   release(&tickslock);
+   return xticks;
+ }
++
++uint64
++sys_setprio(void)
++{
++  int prio;
++  struct proc *p = myproc();
++  argint(0, &prio);
++  if(prio < 1 || prio > 10)
++    return -1;
++  acquire(&p->lock);
++  p->prio = prio;
++  release(&p->lock);
++  return prio;
++}
++
++uint64
++sys_getprio(void)
++{
++  int prio;
++  struct proc *p = myproc();
++  acquire(&p->lock);
++  prio = p->prio;
++  release(&p->lock);
++  return prio;
++}
+\ No newline at end of file
+diff --git a/xv6/user/test_prio.c b/xv6/user/test_prio.c
+new file mode 100644
+index 0000000..7958157
+--- /dev/null
++++ b/xv6/user/test_prio.c
+@@ -0,0 +1,39 @@
++#include "kernel/types.h"
++#include "user/user.h"
++
++void
++spin(void)
++{
++  volatile int k = 0;
++  for(int j = 0; j < 40000000; j++)
++    k++;
++}
++
++int
++main(void)
++{
++  int prios[6] = {2, 2, 2, 10, 10, 10};
++
++  printf("Default priority: %d\n", getprio());
++  printf("Set invalid priority (99): %d\n", setprio(99));
++  printf("Set valid priority (10): %d\n", setprio(10));
++
++  int start = uptime();
++  for(int i = 0; i < 6; i++) {
++    int pid = fork();
++    if(pid == 0) {
++      setprio(prios[i]);
++      spin();
++      printf("Train PID %d | prio %d | done tick %d\n",
++             getpid(), getprio(), uptime() - start);
++      exit(0);
++    }
++  }
++
++  setprio(5);
++  for(int i = 0; i < 6; i++)
++    wait(0);
++
++  printf("test_prio complete\n");
++  exit(0);
++}
+\ No newline at end of file
+diff --git a/xv6/user/user.h b/xv6/user/user.h
+index 29aad59..6e40e5c 100644
+--- a/xv6/user/user.h
++++ b/xv6/user/user.h
+@@ -3,6 +3,8 @@
+ struct stat;
+ 
+ // system calls
++int setprio(int);
++int getprio(void);
+ int fork(void);
+ int exit(int) __attribute__((noreturn));
+ int wait(int *);
+diff --git a/xv6/user/usys.pl b/xv6/user/usys.pl
+index 4d054e8..6ec3dc4 100755
+--- a/xv6/user/usys.pl
++++ b/xv6/user/usys.pl
+@@ -43,3 +43,5 @@ entry("sbrk");
+ entry("pause");
+ entry("uptime");
+ entry("sync");
++entry("setprio");
++entry("getprio");
+-- 
+2.53.0
+
+
+From 6a3fd4790bd2b082f0730a325062071194f98ab1 Mon Sep 17 00:00:00 2001
+From: "M. Fasih (242782)" <muhammadfasih678@gmail.com>
+Date: Sat, 19 Dec 2026 22:37:18 +0500
+Subject: [PATCH 2/2] xv6(member1): track Makefile and register test_prio
+
+---
+ xv6/Makefile | 206 +++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 206 insertions(+)
+ create mode 100644 xv6/Makefile
+
+diff --git a/xv6/Makefile b/xv6/Makefile
+new file mode 100644
+index 0000000..8e0a626
+--- /dev/null
++++ b/xv6/Makefile
+@@ -0,0 +1,206 @@
++K=kernel
++U=user
++
++OBJS = \
++  $K/entry.o \
++  $K/start.o \
++  $K/console.o \
++  $K/printk.o \
++  $K/uart.o \
++  $K/kalloc.o \
++  $K/spinlock.o \
++  $K/string.o \
++  $K/main.o \
++  $K/vm.o \
++  $K/proc.o \
++  $K/swtch.o \
++  $K/trampoline.o \
++  $K/trap.o \
++  $K/syscall.o \
++  $K/sysproc.o \
++  $K/bio.o \
++  $K/fs.o \
++  $K/log.o \
++  $K/sleeplock.o \
++  $K/file.o \
++  $K/pipe.o \
++  $K/exec.o \
++  $K/sysfile.o \
++  $K/kernelvec.o \
++  $K/plic.o \
++  $K/virtio_disk.o
++
++# riscv64-unknown-elf- or riscv64-linux-gnu-
++# perhaps in /opt/riscv/bin
++#TOOLPREFIX = 
++
++# Try to infer the correct TOOLPREFIX if not set
++ifndef TOOLPREFIX
++TOOLPREFIX := $(shell if riscv64-unknown-elf-objdump -i 2>&1 | grep 'elf64-big' >/dev/null 2>&1; \
++	then echo 'riscv64-unknown-elf-'; \
++	elif riscv64-elf-objdump -i 2>&1 | grep 'elf64-big' >/dev/null 2>&1; \
++	then echo 'riscv64-elf-'; \
++	elif riscv64-none-elf-objdump -i 2>&1 | grep 'elf64-big' >/dev/null 2>&1; \
++	then echo 'riscv64-none-elf-'; \
++	elif riscv64-linux-gnu-objdump -i 2>&1 | grep 'elf64-big' >/dev/null 2>&1; \
++	then echo 'riscv64-linux-gnu-'; \
++	elif riscv64-unknown-linux-gnu-objdump -i 2>&1 | grep 'elf64-big' >/dev/null 2>&1; \
++	then echo 'riscv64-unknown-linux-gnu-'; \
++	else echo "***" 1>&2; \
++	echo "*** Error: Couldn't find a riscv64 version of GCC/binutils." 1>&2; \
++	echo "*** To turn off this error, run 'gmake TOOLPREFIX= ...'." 1>&2; \
++	echo "***" 1>&2; exit 1; fi)
++endif
++
++QEMU = qemu-system-riscv64
++MIN_QEMU_VERSION = 7.2
++
++CC = $(TOOLPREFIX)gcc
++LD = $(TOOLPREFIX)ld
++OBJCOPY = $(TOOLPREFIX)objcopy
++OBJDUMP = $(TOOLPREFIX)objdump
++
++# Deterministic builds.
++DETFLAGS = -ffile-prefix-map=$(CURDIR)=.
++
++CFLAGS = -Wall -Werror -Wno-unknown-attributes -O -fno-omit-frame-pointer -ggdb -gdwarf-2
++CFLAGS += $(DETFLAGS)
++CFLAGS += -march=rv64gc
++CFLAGS += -std=gnu99
++CFLAGS += -MD
++CFLAGS += -mcmodel=medany
++CFLAGS += -ffreestanding
++CFLAGS += -fno-common -nostdlib
++CFLAGS += -fno-delete-null-pointer-checks
++CFLAGS += -fno-builtin-strncpy -fno-builtin-strncmp -fno-builtin-strlen -fno-builtin-memset
++CFLAGS += -fno-builtin-memmove -fno-builtin-memcmp -fno-builtin-log -fno-builtin-bzero
++CFLAGS += -fno-builtin-strchr -fno-builtin-exit -fno-builtin-malloc -fno-builtin-putc
++CFLAGS += -fno-builtin-free
++CFLAGS += -fno-builtin-memcpy -Wno-main
++CFLAGS += -fno-builtin-printf -fno-builtin-fprintf -fno-builtin-vprintf
++CFLAGS += -I.
++CFLAGS += $(shell $(CC) -fno-stack-protector -E -x c /dev/null >/dev/null 2>&1 && echo -fno-stack-protector)
++
++# Disable PIE when possible (for Ubuntu 16.10 toolchain)
++ifneq ($(shell $(CC) -dumpspecs 2>/dev/null | grep -e '[^f]no-pie'),)
++CFLAGS += -fno-pie -no-pie
++endif
++ifneq ($(shell $(CC) -dumpspecs 2>/dev/null | grep -e '[^f]nopie'),)
++CFLAGS += -fno-pie -nopie
++endif
++
++LDFLAGS = -z max-page-size=4096
++
++$K/kernel: $(OBJS) $K/kernel.ld
++	$(LD) $(LDFLAGS) -T $K/kernel.ld -o $K/kernel $(OBJS) 
++	$(OBJDUMP) -S $K/kernel > $K/kernel.asm
++	$(OBJDUMP) -t $K/kernel | sed '1,/SYMBOL TABLE/d; s/ .* / /; /^$$/d' > $K/kernel.sym
++
++$K/%.o: $K/%.S
++	$(CC) -march=rv64gc -g $(DETFLAGS) -c -o $@ $<
++
++tags: $(OBJS)
++	etags kernel/*.S kernel/*.c
++
++ULIB = $U/ulib.o $U/usys.o $U/printf.o $U/umalloc.o
++
++_%: %.o $(ULIB) $U/user.ld
++	$(LD) $(LDFLAGS) -T $U/user.ld -o $@ $< $(ULIB)
++	$(OBJDUMP) -S $@ > $*.asm
++	$(OBJDUMP) -t $@ | sed '1,/SYMBOL TABLE/d; s/ .* / /; /^$$/d' > $*.sym
++
++$U/usys.S : $U/usys.pl
++	perl $U/usys.pl > $U/usys.S
++
++$U/usys.o : $U/usys.S
++	$(CC) $(CFLAGS) -c -o $U/usys.o $U/usys.S
++
++$U/_forktest: $U/forktest.o $(ULIB)
++	# forktest has less library code linked in - needs to be small
++	# in order to be able to max out the proc table.
++	$(LD) $(LDFLAGS) -N -e main -Ttext 0 -o $U/_forktest $U/forktest.o $U/ulib.o $U/usys.o
++	$(OBJDUMP) -S $U/_forktest > $U/forktest.asm
++
++mkfs/mkfs: mkfs/mkfs.c $K/fs.h $K/param.h
++	gcc -Wno-unknown-attributes -I. -o mkfs/mkfs mkfs/mkfs.c
++
++# Prevent deletion of intermediate files, e.g. cat.o, after first build, so
++# that disk image changes after first build are persistent until clean.  More
++# details:
++# http://www.gnu.org/software/make/manual/html_node/Chained-Rules.html
++.PRECIOUS: %.o
++
++UPROGS=\
++	$U/_cat\
++	$U/_echo\
++	$U/_forktest\
++	$U/_grep\
++	$U/_init\
++	$U/_kill\
++	$U/_ln\
++	$U/_ls\
++	$U/_mkdir\
++	$U/_rm\
++	$U/_sh\
++	$U/_stressfs\
++	$U/_usertests\
++	$U/_grind\
++	$U/_wc\
++	$U/_zombie\
++	$U/_logstress\
++	$U/_forphan\
++	$U/_dorphan\
++	$U/_sync\
++	$U/_test_prio\
++
++fs.img: mkfs/mkfs README $(UPROGS)
++	mkfs/mkfs fs.img README $(UPROGS)
++
++-include kernel/*.d user/*.d
++
++clean: 
++	rm -f *.tex *.dvi *.idx *.aux *.log *.ind *.ilg \
++	*/*.o */*.d */*.asm */*.sym \
++	$K/kernel fs.img \
++	mkfs/mkfs .gdbinit \
++        $U/usys.S \
++	$(UPROGS)
++
++# try to generate a unique GDB port
++GDBPORT = $(shell expr `id -u` % 5000 + 25000)
++# QEMU's gdb stub command line changed in 0.11
++QEMUGDB = $(shell if $(QEMU) -help | grep -q '^-gdb'; \
++	then echo "-gdb tcp::$(GDBPORT)"; \
++	else echo "-s -p $(GDBPORT)"; fi)
++ifndef CPUS
++CPUS := 3
++endif
++
++QEMUOPTS = -machine virt -bios none -kernel $K/kernel -m 128M -smp $(CPUS) -nographic
++QEMUOPTS += -global virtio-mmio.force-legacy=false
++QEMUOPTS += -drive file=fs.img,if=none,format=raw,id=x0
++QEMUOPTS += -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
++
++qemu: check-qemu-version $K/kernel fs.img
++	$(QEMU) $(QEMUOPTS)
++
++.gdbinit: .gdbinit.tmpl-riscv
++	sed "s/:1234/:$(GDBPORT)/" < $^ > $@
++
++qemu-gdb: $K/kernel .gdbinit fs.img
++	@echo "*** Now run 'gdb' in another window." 1>&2
++	$(QEMU) $(QEMUOPTS) -S $(QEMUGDB)
++
++print-gdbport:
++	@echo $(GDBPORT)
++
++QEMU_VERSION := $(shell $(QEMU) --version | head -n 1 | sed -E 's/^QEMU emulator version ([0-9]+\.[0-9]+)\..*/\1/')
++check-qemu-version:
++	@if [ "$(shell echo "$(QEMU_VERSION) >= $(MIN_QEMU_VERSION)" | bc)" -eq 0 ]; then \
++		echo "ERROR: Need qemu version >= $(MIN_QEMU_VERSION)"; \
++		exit 1; \
++	fi
++
++.PHONY: fmt
++fmt:
++	clang-format -i $(wildcard kernel/*.[ch] user/*.[ch] mkfs/*.c)
+-- 
+2.53.0
+
