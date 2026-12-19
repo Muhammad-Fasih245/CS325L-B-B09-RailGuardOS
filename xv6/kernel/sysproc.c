@@ -144,3 +144,19 @@ sys_trackcap(void)
   argint(1, &val);
   return do_trackcap(cmd, val);
 }
+
+uint64
+sys_getrailstats(void)
+{
+  uint64 addr;
+  struct railstats st;
+  struct proc *p = myproc();
+  argaddr(0, &addr);
+  collect_railstats(&st);
+  acquire(&tickslock);
+  st.ticks_now = ticks;
+  release(&tickslock);
+  if(copyout(p->pagetable, addr, (char *)&st, sizeof(st)) < 0)
+    return -1;
+  return 0;
+}

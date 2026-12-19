@@ -24,3 +24,4 @@
 #define SYS_setprio 22
 #define SYS_getprio 23
 #define SYS_trackcap 24
+#define SYS_getrailstats 25

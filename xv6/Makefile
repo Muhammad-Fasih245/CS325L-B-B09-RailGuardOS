@@ -153,6 +153,7 @@ UPROGS=\
 	$U/_sync\
 	$U/_test_prio\
 	$U/_test_trackcap\
+	$U/_test_railstats\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)
