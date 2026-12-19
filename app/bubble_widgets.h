@@ -9,6 +9,8 @@
 #include <QEasingCurve>
 #include <QEnterEvent>
 #include <QColor>
+#include <QTimer>
+#include <cmath>
 
 class BubbleIconButton : public QPushButton {
     Q_OBJECT
@@ -262,10 +264,17 @@ class HoverCard : public QFrame {
 
 public:
     explicit HoverCard(bool heroForestGradient = false, QWidget *parent = nullptr)
-        : QFrame(parent), m_hero(heroForestGradient), m_alert(false), m_progress(0.0) {
+        : QFrame(parent), m_hero(heroForestGradient), m_alert(false), m_progress(0.0), m_pulsePhase(0.0) {
         m_anim = new QPropertyAnimation(this, "hoverProgress", this);
         m_anim->setDuration(200);
         m_anim->setEasingCurve(QEasingCurve::OutCubic);
+
+        m_pulseTimer = new QTimer(this);
+        m_pulseTimer->setInterval(30);
+        connect(m_pulseTimer, &QTimer::timeout, this, [this]() {
+            m_pulsePhase += 0.14;
+            update();
+        });
     }
 
     qreal hoverProgress() const { return m_progress; }
@@ -282,6 +291,12 @@ public:
     void setAlertMode(bool alert) {
         if (m_alert != alert) {
             m_alert = alert;
+            if (m_alert) {
+                m_pulsePhase = 0.0;
+                m_pulseTimer->start();
+            } else {
+                m_pulseTimer->stop();
+            }
             update();
         }
     }
@@ -309,12 +324,36 @@ protected:
 
         QRectF r(1, 1, width() - 2, height() - 2);
         if (m_alert) {
+            double pulse = 0.5 + 0.5 * std::sin(m_pulsePhase);
             QLinearGradient grad(r.topLeft(), r.bottomRight());
             grad.setColorAt(0.0, QColor("#7F1D1D"));
-            grad.setColorAt(1.0, m_progress > 0.5 ? QColor("#DC2626") : QColor("#B91C1C"));
-            p.setPen(QPen(QColor("#991B1B"), 1.5));
+            QColor rightCol(
+                static_cast<int>(165 + 32 * pulse + 18 * m_progress),
+                static_cast<int>(28 + 10 * pulse),
+                static_cast<int>(28 + 10 * pulse)
+            );
+            grad.setColorAt(1.0, rightCol);
+
+            QColor borderCol(
+                static_cast<int>(185 + 55 * pulse),
+                static_cast<int>(28 + 40 * pulse),
+                static_cast<int>(28 + 40 * pulse)
+            );
+            p.setPen(QPen(borderCol, 1.8));
             p.setBrush(grad);
             p.drawRoundedRect(r, 18, 18);
+
+            // Subtle pulsing left accent stripe
+            p.save();
+            QPainterPath clip;
+            clip.addRoundedRect(r, 18, 18);
+            p.setClipPath(clip);
+            QColor accent(254, static_cast<int>(150 + 60 * pulse), static_cast<int>(150 + 60 * pulse),
+                          static_cast<int>(170 + 80 * pulse));
+            p.setPen(Qt::NoPen);
+            p.setBrush(accent);
+            p.drawRect(QRectF(r.left(), r.top(), 6.0, r.height()));
+            p.restore();
         } else if (m_hero) {
             QLinearGradient grad(r.topLeft(), r.bottomRight());
             grad.setColorAt(0.0, QColor("#11482B"));
@@ -339,7 +378,9 @@ private:
     bool m_hero;
     bool m_alert;
     qreal m_progress;
+    double m_pulsePhase;
     QPropertyAnimation *m_anim;
+    QTimer *m_pulseTimer;
 };
 
 #endif

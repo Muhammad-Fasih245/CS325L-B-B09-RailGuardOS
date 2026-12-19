@@ -6,6 +6,7 @@
 #include <QStackedWidget>
 #include <QLabel>
 #include <QLineEdit>
+#include <QScrollArea>
 #include <QSocketNotifier>
 #include <QTimer>
 #include <csignal>
@@ -64,19 +65,19 @@ int main(int argc, char *argv[]) {
     sidebar->setObjectName("Sidebar");
     sidebar->setFixedWidth(250);
     auto *sideLayout = new QVBoxLayout(sidebar);
-    sideLayout->setContentsMargins(18, 22, 18, 22);
-    sideLayout->setSpacing(12);
+    sideLayout->setContentsMargins(16, 14, 16, 14);
+    sideLayout->setSpacing(8);
 
     auto *brandRow = new QHBoxLayout();
-    auto *logoBubble = new BubbleIconButton("RG", QColor("#145331"), QColor("#1E6F43"), QColor("#FFFFFF"), 38);
+    auto *logoBubble = new BubbleIconButton("RG", QColor("#145331"), QColor("#1E6F43"), QColor("#FFFFFF"), 36);
     auto *brandTitle = new QLabel("RailGuard");
-    brandTitle->setStyleSheet("font-size: 20px; font-weight: 800; color: #111827;");
+    brandTitle->setStyleSheet("font-size: 19px; font-weight: 800; color: #111827;");
     brandRow->addWidget(logoBubble);
     brandRow->addSpacing(8);
     brandRow->addWidget(brandTitle);
     brandRow->addStretch();
     sideLayout->addLayout(brandRow);
-    sideLayout->addSpacing(14);
+    sideLayout->addSpacing(6);
 
     auto *menuLabel = new QLabel("MODULES");
     menuLabel->setObjectName("SectionHeader");
@@ -90,7 +91,7 @@ int main(int argc, char *argv[]) {
     sideLayout->addWidget(navPlatBtn);
     sideLayout->addWidget(navTimeBtn);
 
-    sideLayout->addSpacing(14);
+    sideLayout->addSpacing(6);
     auto *genLabel = new QLabel("QUICK OS ACTIONS");
     genLabel->setObjectName("SectionHeader");
     sideLayout->addWidget(genLabel);
@@ -105,8 +106,8 @@ int main(int argc, char *argv[]) {
     // Bottom Forest-Green Card: Platform Outage & Auto-Rerouting Extra Feature
     auto *outageCard = new HoverCard(true);
     auto *oCardLay = new QVBoxLayout(outageCard);
-    oCardLay->setContentsMargins(16, 16, 16, 16);
-    oCardLay->setSpacing(8);
+    oCardLay->setContentsMargins(14, 12, 14, 12);
+    oCardLay->setSpacing(6);
     auto *oCardTitle = new QLabel("Platform Outage &\nAuto-Rerouting");
     oCardTitle->setStyleSheet("color: #FFFFFF; font-size: 15px; font-weight: 700;");
     auto *oCardSub = new QLabel("4 / 4 Platforms Healthy");
@@ -172,13 +173,25 @@ int main(int argc, char *argv[]) {
 
     rightLayout->addWidget(topBar);
 
+    auto wrapScrollable = [](QWidget *page) {
+        page->setObjectName("AppCanvas");
+        auto *scroll = new QScrollArea();
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        scroll->setStyleSheet("QScrollArea { background-color: #F3F6F4; border: none; }");
+        scroll->setWidget(page);
+        return scroll;
+    };
+
     auto *stack = new QStackedWidget();
     auto *tab1 = new SignallingTab(&signallingEngine);
     auto *tab2 = new PlatformsTab(&platformsEngine);
     auto *tab3 = new TimetableTab(&timetableEngine);
-    stack->addWidget(tab1);
-    stack->addWidget(tab2);
-    stack->addWidget(tab3);
+    stack->addWidget(wrapScrollable(tab1));
+    stack->addWidget(wrapScrollable(tab2));
+    stack->addWidget(wrapScrollable(tab3));
     rightLayout->addWidget(stack, 1);
 
     rootLayout->addWidget(rightArea, 1);
@@ -242,6 +255,14 @@ int main(int argc, char *argv[]) {
 
         int healthy = platformsEngine.getHealthyPlatformCount();
         signallingEngine.setHealthyPlatformCount(healthy);
+        auto platSnap = platformsEngine.getPlatformSnapshot();
+        int offlineMask = 0;
+        for (const auto &slot : platSnap) {
+            if (slot.offline && slot.platform_id >= 1 && slot.platform_id <= 4) {
+                offlineMask |= (1 << (slot.platform_id - 1));
+            }
+        }
+        tab1->setPlatformOfflineMask(offlineMask);
         if (healthy < 4) {
             healthBadge->setText(QString("● %1 / 4 HEALTHY • AUTO-REROUTING").arg(healthy));
             healthBadge->setStyleSheet(

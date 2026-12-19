@@ -27,12 +27,12 @@ inline QString getAppStyleSheet() {
             background: transparent;
         }
         QLabel#PageTitle {
-            font-size: 26px;
+            font-size: 24px;
             font-weight: 700;
             color: #111827;
         }
         QLabel#PageSubtitle {
-            font-size: 13px;
+            font-size: 12px;
             color: #6B7280;
         }
         QLabel#SectionHeader {
@@ -96,42 +96,93 @@ inline QString getAppStyleSheet() {
             background-color: #FFFFFF;
             alternate-background-color: #F9FBFA;
             color: #1F2937;
-            gridline-color: #EDF2EF;
+            gridline-color: transparent;
             border: 1px solid #E3EAE6;
-            border-radius: 16px;
-            padding: 6px;
+            border-radius: 14px;
+            padding: 4px;
+            outline: none;
             selection-background-color: #E6F2EC;
             selection-color: #145331;
         }
         QTableWidget::item {
-            padding: 8px 12px;
+            padding: 4px 10px;
+            border: none;
             border-bottom: 1px solid #F1F5F3;
+            font-size: 12px;
+        }
+        QTableWidget::item:hover {
+            background-color: #F2F8F5;
+        }
+        QTableWidget::item:selected {
+            background-color: #E6F2EC;
+            color: #145331;
+        }
+        QTableCornerButton::section,
+        QTableView::corner,
+        QAbstractScrollArea::corner {
+            background: transparent;
+            border: none;
+        }
+        QHeaderView {
+            background: transparent;
+            border: none;
         }
         QHeaderView::section {
             background-color: #F8FAF9;
             color: #4B5563;
-            padding: 10px 12px;
+            padding: 7px 10px;
             border: none;
             border-bottom: 1.5px solid #E3EAE6;
             font-weight: 700;
-            font-size: 12px;
+            font-size: 11px;
         }
         QScrollArea {
             border: none;
             background: transparent;
         }
         QScrollBar:vertical {
-            background: #F3F6F4;
-            width: 8px;
-            border-radius: 4px;
+            background: transparent;
+            width: 7px;
+            margin: 4px 1px 4px 1px;
+            border: none;
         }
         QScrollBar::handle:vertical {
             background: #CBD5D0;
-            border-radius: 4px;
-            min-height: 24px;
+            border-radius: 3px;
+            min-height: 28px;
         }
         QScrollBar::handle:vertical:hover {
-            background: #165B33;
+            background: #145331;
+        }
+        QScrollBar::add-line:vertical,
+        QScrollBar::sub-line:vertical,
+        QScrollBar::add-page:vertical,
+        QScrollBar::sub-page:vertical {
+            height: 0px;
+            background: transparent;
+            border: none;
+        }
+        QScrollBar:horizontal {
+            background: transparent;
+            height: 7px;
+            margin: 1px 4px 1px 4px;
+            border: none;
+        }
+        QScrollBar::handle:horizontal {
+            background: #CBD5D0;
+            border-radius: 3px;
+            min-width: 28px;
+        }
+        QScrollBar::handle:horizontal:hover {
+            background: #145331;
+        }
+        QScrollBar::add-line:horizontal,
+        QScrollBar::sub-line:horizontal,
+        QScrollBar::add-page:horizontal,
+        QScrollBar::sub-page:horizontal {
+            width: 0px;
+            background: transparent;
+            border: none;
         }
     )";
 }

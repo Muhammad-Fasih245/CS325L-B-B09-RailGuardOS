@@ -146,6 +146,13 @@ int SignallingEngine::getHealthyPlatformCount() const {
     return healthy_platforms;
 }
 
+std::vector<TrainPacket> SignallingEngine::getQueueSnapshot() {
+    pthread_mutex_lock(&mtx_queue);
+    std::vector<TrainPacket> snap(ready_queue.begin(), ready_queue.end());
+    pthread_mutex_unlock(&mtx_queue);
+    return snap;
+}
+
 std::vector<SignalLogEntry> SignallingEngine::fetchRecentLogs() {
     pthread_mutex_lock(&mtx_queue);
     std::vector<SignalLogEntry> out(ui_logs.begin(), ui_logs.end());

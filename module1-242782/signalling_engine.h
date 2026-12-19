@@ -40,6 +40,7 @@ public:
     int getQueueSize();
     int getClearedCount();
     int getHealthyPlatformCount() const;
+    std::vector<TrainPacket> getQueueSnapshot();
     std::vector<SignalLogEntry> fetchRecentLogs();
     SchedBenchmarkResult runSchedulingBenchmark();
 

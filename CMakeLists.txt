@@ -23,6 +23,9 @@ qt_add_executable(railguard
     app/main.cpp
     app/bubble_widgets.h
     app/chart_widget.h
+    app/track_canvas.h
+    app/platform_bay_widget.h
+    app/dispatch_queue_widget.h
     module1-242782/signalling_engine.h
     module1-242782/signalling_engine.cpp
     module1-242782/signalling_tab.h
