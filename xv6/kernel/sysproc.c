@@ -110,3 +110,28 @@ sys_uptime(void)
   release(&tickslock);
   return xticks;
 }
+
+uint64
+sys_setprio(void)
+{
+  int prio;
+  struct proc *p = myproc();
+  argint(0, &prio);
+  if(prio < 1 || prio > 10)
+    return -1;
+  acquire(&p->lock);
+  p->prio = prio;
+  release(&p->lock);
+  return prio;
+}
+
+uint64
+sys_getprio(void)
+{
+  int prio;
+  struct proc *p = myproc();
+  acquire(&p->lock);
+  prio = p->prio;
+  release(&p->lock);
+  return prio;
+}
