@@ -1,6 +1,6 @@
 # RailGuard-OS — Railway Network Controller (CS-325L Project #B9)
 
-**RailGuard-OS** is a multi-process POSIX and Qt6 Widgets railway network controller built for **Operating Systems Lab (CS-325L, Section V-B)** at **Air University**.
+We built **RailGuard-OS** as our semester project for **Operating Systems Lab (CS-325L, Section V-B)** at **Air University**. The goal of our project is to show core OS concepts — CPU scheduling, inter-process communication, synchronization, deadlock avoidance, signals, and custom `xv6-riscv` system calls — working together inside a live railway control dashboard.
 
 - **Course:** Operating Systems Lab (`CS-325L`, Section `V-B`), Air University
 - **Project:** `#B9` — RailGuard-OS
