@@ -45,3 +45,4 @@ entry("uptime");
 entry("sync");
 entry("setprio");
 entry("getprio");
+entry("trackcap");

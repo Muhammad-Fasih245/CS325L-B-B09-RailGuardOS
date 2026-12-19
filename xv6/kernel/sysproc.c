@@ -135,3 +135,12 @@ sys_getprio(void)
   release(&p->lock);
   return prio;
 }
+
+uint64
+sys_trackcap(void)
+{
+  int cmd, val;
+  argint(0, &cmd);
+  argint(1, &val);
+  return do_trackcap(cmd, val);
+}

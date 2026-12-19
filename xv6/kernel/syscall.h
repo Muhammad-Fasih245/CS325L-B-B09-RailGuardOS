@@ -23,3 +23,4 @@
 #define SYS_sync   22
 #define SYS_setprio 22
 #define SYS_getprio 23
+#define SYS_trackcap 24

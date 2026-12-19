@@ -5,6 +5,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "railstats.h"
 
 struct cpu cpus[NCPU];
 
@@ -25,6 +26,13 @@ extern char trampoline[]; // trampoline.S
 // memory model when using p->parent.
 // must be acquired before any p->lock.
 struct spinlock wait_lock;
+
+struct spinlock track_lock;
+int track_healthy = 4;
+int track_used = 0;
+
+struct spinlock stats_lock;
+int total_dispatches = 0;
 
 // Allocate a page for each process's kernel stack.
 // Map it high in memory, followed by an invalid
@@ -51,6 +59,8 @@ procinit(void)
 
   initlock(&pid_lock, "nextpid");
   initlock(&wait_lock, "wait_lock");
+  initlock(&track_lock, "track");
+  initlock(&stats_lock, "railstats");
   for (p = proc; p < &proc[NPROC]; p++) {
     initlock(&p->lock, "proc");
     p->state = UNUSED;
@@ -426,7 +436,8 @@ kwait(uint64 addr)
 //  - swtch to start running that process.
 //  - eventually that process transfers control
 //    via swtch back to the scheduler.
-void scheduler(void)
+void
+scheduler(void)
 {
   struct proc *p;
   struct cpu *c = mycpu();
@@ -441,35 +452,36 @@ void scheduler(void)
     intr_on();
     intr_off();
 
-    int found = 0;
+    struct proc *best = 0;
+    int best_prio = -1;
     for (p = proc; p < &proc[NPROC]; p++) {
-      struct proc *best = 0;
-int best_prio = -1;
-for(p = proc; p < &proc[NPROC]; p++) {
-  acquire(&p->lock);
-  if(p->state == RUNNABLE && p->prio > best_prio) {
-    best_prio = p->prio;
-    best = p;
-  }
-  release(&p->lock);
-}
-int found = 0;
-if(best != 0) {
-  acquire(&best->lock);
-  if(best->state == RUNNABLE) {
-    best->state = RUNNING;
-    c->proc = best;
-    swtch(&c->context, &best->context);
-    c->proc = 0;
-    found = 1;
-  }
-  release(&best->lock);
-}
-if(found == 0) {
-  asm volatile("wfi");
-}
+      acquire(&p->lock);
+      if (p->state == RUNNABLE && p->prio > best_prio) {
+        best_prio = p->prio;
+        best = p;
+      }
+      release(&p->lock);
     }
-    if (found == 0) {
+
+    int found = 0;
+    if (best != 0) {
+      acquire(&best->lock);
+      if (best->state == RUNNABLE) {
+        best->state = RUNNING;
+        c->proc = best;
+        swtch(&c->context, &best->context);
+        c->proc = 0;
+        found = 1;
+      }
+      release(&best->lock);
+    }
+
+    if (found) {
+      acquire(&stats_lock);
+      total_dispatches++;
+      release(&stats_lock);
+    }
+    if (best == 0) {
       // nothing to run; stop running on this core until an interrupt.
       asm volatile("wfi");
     }
@@ -707,4 +719,60 @@ procdump(void)
     printk("%d %s %s", p->pid, state, p->name);
     printk("\n");
   }
+}
+
+int
+do_trackcap(int cmd, int val)
+{
+  int res = -1;
+  acquire(&track_lock);
+  if (cmd == 0) {
+    res = track_healthy - track_used;
+  } else if (cmd == 1) {
+    if (val >= 1 && val <= 4 && val >= track_used) {
+      track_healthy = val;
+      res = track_healthy;
+    }
+  } else if (cmd == 2) {
+    if (val > 0 && (track_healthy - track_used - val) >= 1) {
+      track_used += val;
+      res = track_healthy - track_used;
+    }
+  } else if (cmd == 3) {
+    if (val > 0 && val <= track_used) {
+      track_used -= val;
+      res = track_healthy - track_used;
+    }
+  } else if (cmd == 4) {
+    res = track_healthy;
+  }
+  release(&track_lock);
+  return res;
+}
+
+int
+collect_railstats(struct railstats *st)
+{
+  struct proc *p;
+  st->total_procs = 0;
+  st->runnable = 0;
+  st->running = 0;
+  st->sleeping = 0;
+  st->zombie = 0;
+  st->ticks_now = 0;
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->state != UNUSED) {
+      st->total_procs++;
+      if (p->state == RUNNABLE) st->runnable++;
+      else if (p->state == RUNNING) st->running++;
+      else if (p->state == SLEEPING) st->sleeping++;
+      else if (p->state == ZOMBIE) st->zombie++;
+    }
+    release(&p->lock);
+  }
+  acquire(&stats_lock);
+  st->dispatches = total_dispatches;
+  release(&stats_lock);
+  return 0;
 }

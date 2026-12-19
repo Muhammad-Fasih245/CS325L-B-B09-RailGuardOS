@@ -105,6 +105,7 @@ extern uint64 sys_close(void);
 extern uint64 sys_sync(void);
 extern uint64 sys_setprio(void);
 extern uint64 sys_getprio(void);
+extern uint64 sys_trackcap(void);
 
 // An array mapping syscall numbers from syscall.h
 // to the function that handles the system call.
@@ -134,6 +135,7 @@ static uint64 (*syscalls[])(void) = {
   [SYS_sync]    = sys_sync,
   [SYS_setprio] sys_setprio,
 [SYS_getprio] sys_getprio,
+[SYS_trackcap] sys_trackcap,
   // clang-format on
 };
 
